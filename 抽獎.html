@@ -79,7 +79,7 @@ document.getElementById("draw").onclick=()=>{
   if(!date||!award||!Number.isSafeInteger(num)||num<1) return msg("資料不完整")
 
   const idx=awards.indexOf(award)
-  const eligible=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!reserveData.some(r=>r.award===award&&r.fullDate===date&&r.winner===name))
+  const eligible=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!reserveData.some(r=>r.award===award&&r.fullDate.slice(0,7)===date.slice(0,7)&&r.winner===name))
   if(!eligible.length) return msg("沒有人填要")
 
   const d=new Date(date)
@@ -91,7 +91,7 @@ document.getElementById("draw").onclick=()=>{
   if(num>eligible.length) return msg("可抽人數不足，剩餘 "+eligible.length+" 人")
   const fresh=eligible.filter(p=>!monthlyWinners.has(p))
   const unseen=allEligible.filter(p=>!monthlyWinners.has(p))
-  if(num>fresh.length && unseen.some(p=>!fresh.includes(p))) return msg("尚有未中獎玩家列為當日備用，請調整日期或人數")
+  if(num>fresh.length && unseen.some(p=>!fresh.includes(p))) return msg("尚有未中獎玩家列為本月備用，請先完成正式抽獎再抽備用")
   const winners=[]
 
   // 先抽沒中過的
@@ -119,9 +119,13 @@ function renderResult(){
   let txt=filename+"\n"
   for(const a in output){
     txt+=a+"\n"
-    output[a].forEach(e=>txt+=e.code+e.winners.join(" / ")+"\n")
-    const reserves=reserveData.filter(r=>r.award===a)
-    if(reserves.length) txt+="備用："+reserves.map(r=>r.winner).join(" / ")+"\n"
+    const months=[...new Set(output[a].map(e=>e.fullDate.slice(0,7)))].sort()
+    for(const month of months){
+      if(months.length>1) txt+=month+"\n"
+      output[a].filter(e=>e.fullDate.slice(0,7)===month).forEach(e=>txt+=e.code+e.winners.join(" / ")+"\n")
+      const reserves=reserveData.filter(r=>r.award===a&&r.fullDate.slice(0,7)===month)
+      if(reserves.length) txt+="備用："+reserves.map(r=>r.winner).join(" / ")+"\n"
+    }
     txt+="-\n"
   }
   document.getElementById("result").textContent=txt.trim()
@@ -133,20 +137,15 @@ document.getElementById("drawReserve").onclick=()=>{
   const award=document.getElementById("award").value
   const num=Number(document.getElementById("reserveCount").value)
   if(!date||!award||!Number.isSafeInteger(num)||num<1) return msg("請輸入有效的備用人數")
-  const draws=(output[award]||[]).filter(e=>e.fullDate===date)
-  if(!draws.length) return msg("請先抽出該日期及獎項的正式中獎者")
-  const previous=reserveData.filter(r=>r.award===award&&r.fullDate===date)
+  const draws=(output[award]||[]).filter(e=>e.fullDate.slice(0,7)===date.slice(0,7))
+  if(!draws.length) return msg("請先抽出該月份及獎項的正式中獎者")
+  const previous=reserveData.filter(r=>r.award===award&&r.fullDate.slice(0,7)===date.slice(0,7))
   const excluded=new Set([...draws.flatMap(e=>e.winners),...previous.map(r=>r.winner)])
   const idx=awards.indexOf(award)
   const pool=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!excluded.has(name))
-  const monthlyWinners=new Set((output[award]||[]).filter(e=>e.fullDate.slice(0,7)===date.slice(0,7)).flatMap(e=>e.winners))
-  const fresh=pool.filter(name=>!monthlyWinners.has(name))
   if(pool.length<num) return msg("可抽備用人數不足，剩餘 "+pool.length+" 人")
   for(let i=0;i<num;i++){
-    const source=fresh.length?fresh:pool
-    const winner=source[Math.floor(Math.random()*source.length)]
-    if(fresh.includes(winner)) fresh.splice(fresh.indexOf(winner),1)
-    pool.splice(pool.indexOf(winner),1)
+    const winner=pool.splice(Math.floor(Math.random()*pool.length),1)[0]
     reserveData.push({award,fullDate:date,rank:previous.length+i+1,winner})
   }
   renderResult()
