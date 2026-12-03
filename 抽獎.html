@@ -33,9 +33,13 @@ button:hover{background:#357ac8}
 <input type="number" id="count" value="1" min="1">
 
 <button id="draw">抽獎</button>
+<label for="reserveCount">備用人數</label>
+<input type="number" id="reserveCount" value="1" min="1" step="1">
+<button id="drawReserve" type="button" style="background:#687b91">抽取備用</button>
 <button id="reset">重置</button>
 
 <div id="result"></div>
+<button id="downloadReserve" type="button" hidden>下載備用名單 JSON</button>
 <label style="margin-top:20px">查詢網站資料（winner-data.json）</label>
 <button id="downloadJson" type="button">下載 winner-data.json</button>
 <div id="jsonPreview" style="white-space:pre-wrap;margin-top:10px;background:#fafafa;padding:14px;border-radius:10px;max-height:220px;overflow:auto"></div>
@@ -43,10 +47,12 @@ button:hover{background:#357ac8}
 
 <script>
 let participants=[], awards=[], filename=""
-let history={}, output={}
+let output=Object.create(null)
 let websiteData=[]
+let reserveData=[]
+let msgTimer
 
-const msg=t=>{document.getElementById("msg").textContent=t;setTimeout(()=>msg(""),2000)}
+const msg=t=>{clearTimeout(msgTimer);document.getElementById("msg").textContent=t;msgTimer=setTimeout(()=>document.getElementById("msg").textContent="",2000)}
 
 document.getElementById("csv").onchange=e=>{
   const f=e.target.files[0]; if(!f) return
@@ -70,19 +76,22 @@ document.getElementById("draw").onclick=()=>{
   const date=document.getElementById("date").value
   const award=document.getElementById("award").value
   const num=+document.getElementById("count").value
-  if(!date||!award||!num) return msg("資料不完整")
+  if(!date||!award||!Number.isSafeInteger(num)||num<1) return msg("資料不完整")
 
   const idx=awards.indexOf(award)
-  const eligible=participants.filter(p=>p.choices[idx]==="要").map(p=>p.name)
+  const eligible=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!reserveData.some(r=>r.award===award&&r.fullDate.slice(0,7)===date.slice(0,7)&&r.winner===name))
   if(!eligible.length) return msg("沒有人填要")
 
   const d=new Date(date)
   const code=String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0")
 
-  history[award] ??= []
   output[award] ??= []
-
-  const fresh=eligible.filter(p=>!history[award].includes(p))
+  const monthlyWinners=new Set(output[award].filter(e=>e.fullDate.slice(0,7)===date.slice(0,7)).flatMap(e=>e.winners))
+  const allEligible=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))]
+  if(num>eligible.length) return msg("可抽人數不足，剩餘 "+eligible.length+" 人")
+  const fresh=eligible.filter(p=>!monthlyWinners.has(p))
+  const unseen=allEligible.filter(p=>!monthlyWinners.has(p))
+  if(num>fresh.length && unseen.some(p=>!fresh.includes(p))) return msg("尚有未中獎玩家列為本月備用，請先完成正式抽獎再抽備用")
   const winners=[]
 
   // 先抽沒中過的
@@ -96,26 +105,67 @@ document.getElementById("draw").onclick=()=>{
     winners.push(fallback.splice(Math.random()*fallback.length|0,1)[0])
   }
 
-  history[award].push(...winners)
-  output[award].push({code,winners})
+  output[award].push({code,winners,fullDate:date})
   winners.forEach(winner=>websiteData.push({
     award,
     date:code,
     winner
   }))
 
+  renderResult()
+}
+
+function renderResult(){
   let txt=filename+"\n"
   for(const a in output){
     txt+=a+"\n"
-    output[a].forEach(e=>txt+=e.code+e.winners.join(" / ")+"\n")
+    const months=[...new Set(output[a].map(e=>e.fullDate.slice(0,7)))].sort()
+    for(const month of months){
+      if(months.length>1) txt+=month+"\n"
+      output[a].filter(e=>e.fullDate.slice(0,7)===month).forEach(e=>txt+=e.code+e.winners.join(" / ")+"\n")
+      const reserves=reserveData.filter(r=>r.award===a&&r.fullDate.slice(0,7)===month)
+      if(reserves.length) txt+="備用："+reserves.map(r=>r.winner).join(" / ")+"\n"
+    }
     txt+="-\n"
   }
   document.getElementById("result").textContent=txt.trim()
   document.getElementById("jsonPreview").textContent=JSON.stringify(websiteData,null,2)
 }
 
+document.getElementById("drawReserve").onclick=()=>{
+  const date=document.getElementById("date").value
+  const award=document.getElementById("award").value
+  const num=Number(document.getElementById("reserveCount").value)
+  if(!date||!award||!Number.isSafeInteger(num)||num<1) return msg("請輸入有效的備用人數")
+  const draws=(output[award]||[]).filter(e=>e.fullDate.slice(0,7)===date.slice(0,7))
+  if(!draws.length) return msg("請先抽出該月份及獎項的正式中獎者")
+  const previous=reserveData.filter(r=>r.award===award&&r.fullDate.slice(0,7)===date.slice(0,7))
+  const excluded=new Set([...draws.flatMap(e=>e.winners),...previous.map(r=>r.winner)])
+  const idx=awards.indexOf(award)
+  const pool=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!excluded.has(name))
+  if(pool.length<num) return msg("可抽備用人數不足，剩餘 "+pool.length+" 人")
+  for(let i=0;i<num;i++){
+    const winner=pool.splice(Math.floor(Math.random()*pool.length),1)[0]
+    reserveData.push({award,fullDate:date,rank:previous.length+i+1,winner})
+  }
+  renderResult()
+  document.getElementById("downloadReserve").hidden=false
+}
+document.getElementById("downloadReserve").onclick=()=>{
+  if(!reserveData.length) return msg("目前沒有備用名單")
+  const url=URL.createObjectURL(new Blob([JSON.stringify(reserveData,null,2)],{type:"application/json;charset=utf-8"}))
+  const a=document.createElement("a")
+  a.href=url
+  a.download="reserve-data.json"
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+
 document.getElementById("reset").onclick=()=>{
-  history={}; output={}; websiteData=[]
+  output=Object.create(null); websiteData=[]; reserveData=[]
+  document.getElementById("downloadReserve").hidden=true
   document.getElementById("result").textContent=""
   document.getElementById("jsonPreview").textContent=""
   msg("已重置")
