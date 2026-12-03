@@ -39,7 +39,6 @@ button:hover{background:#357ac8}
 <button id="reset">重置</button>
 
 <div id="result"></div>
-<div id="reserveResult" style="white-space:pre-wrap;margin-top:12px"></div>
 <button id="downloadReserve" type="button" hidden>下載備用名單 JSON</button>
 <label style="margin-top:20px">查詢網站資料（winner-data.json）</label>
 <button id="downloadJson" type="button">下載 winner-data.json</button>
@@ -80,7 +79,7 @@ document.getElementById("draw").onclick=()=>{
   if(!date||!award||!Number.isSafeInteger(num)||num<1) return msg("資料不完整")
 
   const idx=awards.indexOf(award)
-  const eligible=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!reserveData.some(r=>r.award===award&&r.fullDate===date&&r.winner===name))
+  const eligible=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!reserveData.some(r=>r.award===award&&r.winner===name))
   if(!eligible.length) return msg("沒有人填要")
 
   const d=new Date(date)
@@ -111,10 +110,16 @@ document.getElementById("draw").onclick=()=>{
     winner
   }))
 
+  renderResult()
+}
+
+function renderResult(){
   let txt=filename+"\n"
   for(const a in output){
     txt+=a+"\n"
     output[a].forEach(e=>txt+=e.code+e.winners.join(" / ")+"\n")
+    const reserves=reserveData.filter(r=>r.award===a)
+    if(reserves.length) txt+="備用："+reserves.map(r=>r.winner).join(" / ")+"\n"
     txt+="-\n"
   }
   document.getElementById("result").textContent=txt.trim()
@@ -126,9 +131,9 @@ document.getElementById("drawReserve").onclick=()=>{
   const award=document.getElementById("award").value
   const num=Number(document.getElementById("reserveCount").value)
   if(!date||!award||!Number.isSafeInteger(num)||num<1) return msg("請輸入有效的備用人數")
-  const draws=(output[award]||[]).filter(e=>e.fullDate===date)
-  if(!draws.length) return msg("請先抽出該日期及獎項的正式中獎者")
-  const previous=reserveData.filter(r=>r.award===award&&r.fullDate===date)
+  const draws=(output[award]||[])
+  if(!draws.length) return msg("請先抽出該獎項的正式中獎者")
+  const previous=reserveData.filter(r=>r.award===award)
   const excluded=new Set([...draws.flatMap(e=>e.winners),...previous.map(r=>r.winner)])
   const idx=awards.indexOf(award)
   const pool=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!excluded.has(name))
@@ -137,7 +142,7 @@ document.getElementById("drawReserve").onclick=()=>{
     const winner=pool.splice(Math.floor(Math.random()*pool.length),1)[0]
     reserveData.push({award,fullDate:date,rank:previous.length+i+1,winner})
   }
-  document.getElementById("reserveResult").textContent=reserveData.map(r=>r.fullDate+" "+r.award+"｜備用第 "+r.rank+" 名："+r.winner).join("\n")
+  renderResult()
   document.getElementById("downloadReserve").hidden=false
 }
 document.getElementById("downloadReserve").onclick=()=>{
@@ -154,7 +159,6 @@ document.getElementById("downloadReserve").onclick=()=>{
 
 document.getElementById("reset").onclick=()=>{
   history={}; output={}; websiteData=[]; reserveData=[]
-  document.getElementById("reserveResult").textContent=""
   document.getElementById("downloadReserve").hidden=true
   document.getElementById("result").textContent=""
   document.getElementById("jsonPreview").textContent=""
