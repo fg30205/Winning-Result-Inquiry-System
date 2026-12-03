@@ -2,6 +2,7 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CSV 抽獎系統</title>
 
 <style>
@@ -226,6 +227,7 @@ button:active {
         font-size: 14px;
     }
 }
+button:disabled{opacity:.45;cursor:not-allowed;transform:none}
 </style>
 
 </head>
@@ -260,7 +262,7 @@ button:active {
 <label for="reserveCount">備用人數</label>
 <input type="number" id="reserveCount" value="1" min="1" step="1">
 <button id="drawReserve" type="button" style="background:#687b91">抽取備用</button>
-<button id="reset">重置</button>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button id="undo" type="button">撤銷上一步</button><button id="redo" type="button">重做上一步</button><button id="backup" type="button">備份進度</button><button id="restore" type="button">還原進度</button></div><input id="restoreFile" type="file" accept=".json" hidden><div id="saveStatus" role="status" style="margin-top:10px;color:#526b43"></div><button id="reset">重置</button>
 
 <div id="result"></div>
 <button id="downloadReserve" type="button" hidden>下載備用名單 JSON</button>
@@ -283,6 +285,7 @@ document.getElementById("csv").onchange=e=>{
   const r=new FileReader()
   r.onload=()=>{
     const rows=r.result.trim().split(/\r?\n/).map(r=>r.split(","))
+    checkpoint()
     awards=rows[0].slice(2)
     participants=rows.slice(1).map(r=>({
       name:r[1], choices:r.slice(2)
@@ -291,6 +294,8 @@ document.getElementById("csv").onchange=e=>{
     const sel=document.getElementById("award")
     sel.innerHTML="<option value=''>選擇</option>"
     awards.forEach(a=>sel.innerHTML+=`<option>${a}</option>`)
+    saveProgress()
+    updateDrawStats()
     msg("CSV 載入完成")
   }
   r.readAsText(f,"utf-8")
@@ -309,8 +314,8 @@ document.getElementById("draw").onclick=()=>{
   const d=new Date(date)
   const code=String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0")
 
-  output[award] ??= []
-  const monthlyWinners=new Set(output[award].filter(e=>e.fullDate.slice(0,7)===date.slice(0,7)).flatMap(e=>e.winners))
+  const priorDraws=output[award]||[]
+  const monthlyWinners=new Set(priorDraws.filter(e=>e.fullDate.slice(0,7)===date.slice(0,7)).flatMap(e=>e.winners))
   const allEligible=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))]
   if(num>eligible.length) return msg("可抽人數不足，剩餘 "+eligible.length+" 人")
   const fresh=eligible.filter(p=>!monthlyWinners.has(p))
@@ -329,6 +334,8 @@ document.getElementById("draw").onclick=()=>{
     winners.push(fallback.splice(Math.random()*fallback.length|0,1)[0])
   }
 
+  checkpoint()
+  output[award] ??= []
   output[award].push({code,winners,fullDate:date})
   winners.forEach(winner=>websiteData.push({
     award,
@@ -354,6 +361,9 @@ function renderResult(){
   }
   document.getElementById("result").textContent=txt.trim()
   document.getElementById("jsonPreview").textContent=JSON.stringify(websiteData,null,2)
+  document.getElementById("downloadReserve").hidden=!reserveData.length
+  saveProgress()
+  updateDrawStats()
 }
 
 document.getElementById("drawReserve").onclick=()=>{
@@ -368,6 +378,7 @@ document.getElementById("drawReserve").onclick=()=>{
   const idx=awards.indexOf(award)
   const pool=[...new Set(participants.filter(p=>p.choices[idx]==="要").map(p=>p.name).filter(Boolean))].filter(name=>!excluded.has(name))
   if(pool.length<num) return msg("可抽備用人數不足，剩餘 "+pool.length+" 人")
+  checkpoint()
   for(let i=0;i<num;i++){
     const winner=pool.splice(Math.floor(Math.random()*pool.length),1)[0]
     reserveData.push({award,fullDate:date,rank:previous.length+i+1,winner})
@@ -388,10 +399,14 @@ document.getElementById("downloadReserve").onclick=()=>{
 }
 
 document.getElementById("reset").onclick=()=>{
+  if(!confirm("確定清除全部抽獎紀錄？可使用撤銷復原。")) return
+  checkpoint()
   output=Object.create(null); websiteData=[]; reserveData=[]
   document.getElementById("downloadReserve").hidden=true
   document.getElementById("result").textContent=""
   document.getElementById("jsonPreview").textContent=""
+  saveProgress()
+  updateDrawStats()
   msg("已重置")
 }
 
@@ -484,6 +499,41 @@ statsObserver.observe(document.getElementById("award"), {
 });
 
 updateDrawStats();
+
+const storageKey="winning-draw-progress-v1";
+let undoStack=[],redoStack=[];
+const el=id=>document.getElementById(id);
+function snapshot(){
+  return JSON.parse(JSON.stringify({participants,awards,filename,output,websiteData,reserveData,date:el("date").value,award:el("award").value,count:el("count").value,reserveCount:el("reserveCount").value}));
+}
+function validState(s){
+  return s && Array.isArray(s.participants) && s.participants.every(p=>p&&typeof p.name==="string"&&Array.isArray(p.choices)) && Array.isArray(s.awards)&&s.awards.every(a=>typeof a==="string") && typeof s.filename==="string" && s.output && typeof s.output==="object"&&!Array.isArray(s.output)&&Object.values(s.output).every(v=>Array.isArray(v)&&v.every(e=>e&&typeof e.fullDate==="string"&&typeof e.code==="string"&&Array.isArray(e.winners)&&e.winners.every(n=>typeof n==="string"))) && Array.isArray(s.websiteData)&&s.websiteData.every(e=>e&&typeof e.award==="string"&&typeof e.date==="string"&&typeof e.winner==="string") && Array.isArray(s.reserveData)&&s.reserveData.every(r=>r&&typeof r.award==="string"&&typeof r.fullDate==="string"&&typeof r.winner==="string"&&Number.isSafeInteger(r.rank));
+}
+function checkpoint(){undoStack.push(snapshot());if(undoStack.length>30)undoStack.shift();redoStack=[];}
+function saveProgress(){
+  el("undo").disabled=!undoStack.length;el("redo").disabled=!redoStack.length;
+  try{localStorage.setItem(storageKey,JSON.stringify({version:1,state:snapshot(),undoStack,redoStack}));el("saveStatus").textContent="進度已自動儲存";}
+  catch(e){el("saveStatus").textContent="自動儲存失敗，請立即備份進度";}
+}
+function applyState(s){
+  if(!validState(s))throw Error("無效進度");
+  participants=s.participants;awards=s.awards;filename=s.filename;output=Object.assign(Object.create(null),s.output);websiteData=s.websiteData;reserveData=s.reserveData;
+  el("award").replaceChildren(new Option("選擇",""),...awards.map(a=>new Option(a,a)));
+  el("date").value=s.date||"";el("award").value=s.award||"";el("count").value=s.count||1;el("reserveCount").value=s.reserveCount||1;
+  el("csv").value="";
+  renderResult();
+}
+el("undo").onclick=()=>{if(!undoStack.length)return;redoStack.push(snapshot());applyState(undoStack.pop());msg("已撤銷");};
+el("redo").onclick=()=>{if(!redoStack.length)return;undoStack.push(snapshot());applyState(redoStack.pop());msg("已重做");};
+el("backup").onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,state:snapshot()},null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="draw-progress.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+el("restore").onclick=()=>el("restoreFile").click();
+el("restoreFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const data=JSON.parse(await f.text());if(data.version!==1||!validState(data.state))throw Error("格式錯誤");if(confirm("確定還原備份？目前進度可透過撤銷復原。")){checkpoint();applyState(data.state);msg("已還原進度");}}catch(err){msg("無法還原：備份格式錯誤");}finally{e.target.value="";}};
+for(const id of ["date","award","count","reserveCount"])el(id).addEventListener("change",saveProgress);
+try{
+  const raw=localStorage.getItem(storageKey);
+  if(raw){const data=JSON.parse(raw);if(data.version!==1||!validState(data.state))throw Error("格式錯誤");undoStack=(Array.isArray(data.undoStack)?data.undoStack:[]).filter(validState).slice(-30);redoStack=(Array.isArray(data.redoStack)?data.redoStack:[]).filter(validState).slice(-30);applyState(data.state);msg("已恢復上次進度");}
+  else saveProgress();
+}catch(e){el("saveStatus").textContent="無法讀取本機進度，請使用備份還原";el("undo").disabled=true;el("redo").disabled=true;}
 </script>
 
 </body>
