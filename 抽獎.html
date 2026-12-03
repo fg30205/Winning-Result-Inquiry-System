@@ -242,7 +242,17 @@ button:active {
 
 <label>獎項</label>
 <select id="award"></select>
-
+<div id="drawStats" style="
+    background:#edf1e4;
+    border:1px solid #b7c5a5;
+    border-radius:12px;
+    padding:16px;
+    margin-top:16px;
+    line-height:1.9;
+    color:#354d30;
+">
+    請先上傳 CSV 並選擇日期及獎項
+</div>
 <label>人數</label>
 <input type="number" id="count" value="1" min="1">
 
@@ -399,5 +409,83 @@ document.getElementById("downloadJson").onclick=()=>{
 }
 
 </script>
+    
+function updateDrawStats() {
+    const date = document.getElementById("date").value;
+    const award = document.getElementById("award").value;
+    const panel = document.getElementById("drawStats");
+
+    if (!date || !award || !participants.length) {
+        panel.textContent = "請先上傳 CSV 並選擇日期及獎項";
+        return;
+    }
+
+    const month = date.slice(0, 7);
+    const idx = awards.indexOf(award);
+
+    const eligible = [...new Set(
+        participants
+            .filter(p => p.choices[idx] === "要")
+            .map(p => p.name)
+            .filter(Boolean)
+    )];
+
+    const winners = new Set(
+        (output[award] || [])
+            .filter(e => e.fullDate.slice(0, 7) === month)
+            .flatMap(e => e.winners)
+    );
+
+    const reserves = new Set(
+        reserveData
+            .filter(r =>
+                r.award === award &&
+                r.fullDate.slice(0, 7) === month
+            )
+            .map(r => r.winner)
+    );
+
+    const won = eligible.filter(p => winners.has(p)).length;
+    const remaining = eligible.filter(p => !winners.has(p)).length;
+    const reserved = eligible.filter(p => reserves.has(p)).length;
+
+    const available = eligible.filter(p =>
+        !winners.has(p) && !reserves.has(p)
+    ).length;
+
+    panel.innerHTML = `
+        <strong>本月抽獎統計</strong>
+        <hr style="border:0;border-top:1px dashed #b7c5a5">
+        符合資格總人數：<b>${eligible.length}</b> 人<br>
+        已正式中獎：<b>${won}</b> 人<br>
+        尚未正式中獎：<b>${remaining}</b> 人<br>
+        已抽備用：<b>${reserved}</b> 人<br>
+        <strong style="color:#526b43">
+            剩餘可抽備用：${available} 人
+        </strong>
+    `;
+}
+
+document.getElementById("date")
+    .addEventListener("change", updateDrawStats);
+
+document.getElementById("award")
+    .addEventListener("change", updateDrawStats);
+
+const statsObserver = new MutationObserver(updateDrawStats);
+
+statsObserver.observe(document.getElementById("result"), {
+    childList: true,
+    subtree: true,
+    characterData: true
+});
+
+statsObserver.observe(document.getElementById("award"), {
+    childList: true,
+    subtree: true
+});
+
+updateDrawStats();
+
 </body>
 </html>
